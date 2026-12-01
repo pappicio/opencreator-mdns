@@ -1,0 +1,19 @@
+{
+  "id": "opencreator-mdns",
+  "name": "OpenCreator mDNS",
+  "version": "1.1.7",
+  "description": "Installs, verifies and supervises Avahi mDNS on Creator 5.",
+  "author": "OpenCreator Community",
+  "startup": [
+    {
+      "name": "opencreator-mdns",
+      "exec": "bin/mdns-service.sh",
+      "type": "service"
+    }
+  ],
+  "scripts": {
+    "install": "install.sh",
+    "update": "update.sh",
+    "uninstall": "uninstall.sh"
+  }
+}
