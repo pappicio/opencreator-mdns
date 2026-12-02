@@ -200,12 +200,12 @@ EOF
 
 chmod 755 "$DISPATCHER"
 
-log "Creating Creator IP sync (mode monitor config.json)..."
+log "Creating Creator IP sync (config.json)..."
 
 TARGET_USER="${SUDO_USER:-pi}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 [ -n "$TARGET_HOME" ] || TARGET_HOME="/home/$TARGET_USER"
-MONITOR_CONFIG="$TARGET_HOME/printer_data/config/klipper_mode_monitor/config.json"
+MONITOR_CONFIG="$TARGET_HOME/printer_data/config/config.json"
 MONITOR_DIR="$(dirname "$MONITOR_CONFIG")"
 CREATOR_IP_ARG="${1:-}"
 
@@ -235,7 +235,7 @@ fi
 
 cat > /usr/local/sbin/sbc-creator-ip-sync.py <<'PYSYNC'
 #!/usr/bin/python3
-"""Write the Creator 5 IPv4 (found via mDNS) into the mode monitor config.json.
+"""Write the Creator 5 IPv4 (found via mDNS) into the config.json.
 
 Only touches creator_ip, only when it changed; then restarts the monitor
 (it reads config.json once, at startup).

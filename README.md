@@ -21,7 +21,7 @@ Hostnames are case-insensitive; the configured ones are lowercase.
 **On the SBC** (installed from the Creator, or by running `raspberry-mdns/sbc-mdns-install.sh` with sudo)
 
 - Sets the hostname to `opencreatorsbc` and enables mDNS in `systemd-resolved` on the physical LAN interface (service `sbc-mdns`, plus a NetworkManager dispatcher that re-applies it when the network comes up).
-- Creates `~/printer_data/config/klipper_mode_monitor/` if missing, and `config.json` in it (`{"creator_ip": "..."}`) if missing.
+- Creates `~/printer_data/config/` if missing, and `config.json` in it (`{"creator_ip": "..."}`) if missing.
 - Installs a timer (`sbc-creator-ip.timer`, boot + every 60 s) that resolves `opencreatorsoc.local` and keeps `creator_ip` in that `config.json` up to date. When the IP changes it restarts `klipper-mode-monitor`, because the monitor reads `config.json` only at startup.
 - Restarts `systemd-resolved` at the end of the install so the hostname is announced again even after a reinstall.
 
@@ -81,7 +81,7 @@ No scripts or services are added to `/etc/init.d`.
 | Where | File | By |
 |---|---|---|
 | Creator | `/usr/data/opencreator/api-server.json` (`remote_host`; created with `sync_firmware_res: true` if missing) | supervisor, installer |
-| SBC | `~/printer_data/config/klipper_mode_monitor/config.json` (`creator_ip`) | SBC installer, timer |
+| SBC | `~/printer_data/config/config.json` (`creator_ip`) | SBC installer, timer |
 | SBC | `/usr/local/sbin/sbc-mdns-apply.py`, `/usr/local/sbin/sbc-creator-ip-sync.py` | SBC installer |
 | SBC | `sbc-mdns.service`, `sbc-creator-ip.service`, `sbc-creator-ip.timer`, `/etc/NetworkManager/dispatcher.d/90-sbc-mdns`, `/etc/systemd/resolved.conf.d/90-sbc-mdns.conf` | SBC installer |
 | SBC | backups of the replaced files in `/var/backups/sbc-mdns/<date>/` | SBC installer |
