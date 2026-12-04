@@ -207,7 +207,6 @@ TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 [ -n "$TARGET_HOME" ] || TARGET_HOME="/home/$TARGET_USER"
 MONITOR_CONFIG="$TARGET_HOME/printer_data/config/config.json"
 MONITOR_DIR="$(dirname "$MONITOR_CONFIG")"
-CREATOR_IP_ARG="${1:-}"
 
 # Create the folder (owned by the normal user, not root) if it does not exist.
 if [ ! -d "$MONITOR_DIR" ]; then
@@ -216,29 +215,19 @@ if [ ! -d "$MONITOR_DIR" ]; then
         fail "Cannot create $MONITOR_DIR"
 fi
 
-# Create config.json if missing, using the Creator IP passed by the Creator
-# installer ($1) or, failing that, resolved through mDNS.
+# Create config.json if missing: it holds the Creator mDNS name.
 if [ ! -f "$MONITOR_CONFIG" ]; then
-    CREATOR_IP_INIT="$CREATOR_IP_ARG"
-    if ! echo "$CREATOR_IP_INIT" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
-        CREATOR_IP_INIT="$(resolvectl query -4 --legend=no opencreatorsoc.local 2>/dev/null |
-            grep -Eo '[0-9]{1,3}(\.[0-9]{1,3}){3}' | head -n 1 || true)"
-    fi
-    if [ -n "$CREATOR_IP_INIT" ]; then
-        printf '{\n    "creator_ip": "%s"\n}\n' "$CREATOR_IP_INIT" > "$MONITOR_CONFIG"
-        chown "$TARGET_USER": "$MONITOR_CONFIG"
-        log "Created $MONITOR_CONFIG (creator_ip $CREATOR_IP_INIT)"
-    else
-        log "WARNING: Creator IP unknown: config.json not created (the sync timer will not create it)"
-    fi
+    printf '{\n    "creator_ip": "opencreatorsoc.local"\n}\n' > "$MONITOR_CONFIG"
+    chown "$TARGET_USER": "$MONITOR_CONFIG"
+    log "Created $MONITOR_CONFIG"
 fi
 
 cat > /usr/local/sbin/sbc-creator-ip-sync.py <<'PYSYNC'
 #!/usr/bin/python3
-"""Write the Creator 5 IPv4 (found via mDNS) into the config.json.
+"""Write the Creator 5 mDNS name into the config.json (once it resolves).
 
 Only touches creator_ip, only when it changed; then restarts the monitor
-(it reads config.json once, at startup).
+(it reads config.json at startup).
 """
 import json
 import os
@@ -268,18 +257,17 @@ def resolve():
 if not os.path.isfile(config):
     sys.exit(0)
 
-ip = resolve()
-if not ip:
+if not resolve():
     print("Creator not reachable via mDNS, nothing changed")
     sys.exit(0)
 
 with open(config) as stream:
     data = json.load(stream)
 
-if data.get("creator_ip") == ip:
+if data.get("creator_ip") == NAME:
     sys.exit(0)
 
-data["creator_ip"] = ip
+data["creator_ip"] = NAME
 st = os.stat(config)
 tmp = config + ".tmp"
 with open(tmp, "w") as stream:
@@ -288,7 +276,7 @@ with open(tmp, "w") as stream:
 os.chown(tmp, st.st_uid, st.st_gid)
 os.chmod(tmp, st.st_mode & 0o777)
 os.replace(tmp, config)
-print("creator_ip set to " + ip)
+print("creator_ip set to " + NAME)
 
 if subprocess.call(["systemctl", "is-active", "--quiet", SERVICE]) == 0:
     subprocess.call(["systemctl", "restart", SERVICE])

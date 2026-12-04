@@ -147,13 +147,12 @@ def resolve_sbc():
 
 
 def sync_remote_host():
-    """Keep remote_host in api-server.json equal to the SBC address.
+    """Keep remote_host in api-server.json equal to the SBC mDNS name.
 
     Only touches remote_host (other keys are preserved) and only writes when
-    the SBC answers and the value actually changed.
+    the SBC name resolves and the value actually changed.
     """
-    ip = resolve_sbc()
-    if not ip:
+    if not resolve_sbc():
         return False
 
     if os.path.isfile(API_CONFIG):
@@ -168,16 +167,16 @@ def sync_remote_host():
     else:
         data = {"sync_firmware_res": True}
 
-    if data.get("remote_host") == ip:
+    if data.get("remote_host") == SBC_HOSTNAME:
         return False
 
-    data["remote_host"] = ip
+    data["remote_host"] = SBC_HOSTNAME
     tmp = API_CONFIG + ".tmp"
     with open(tmp, "w") as stream:
         json.dump(data, stream, indent=4)
         stream.write("\n")
     os.replace(tmp, API_CONFIG)
-    log("api-server.json: remote_host set to " + ip)
+    log("api-server.json: remote_host set to " + SBC_HOSTNAME)
     return True
 
 
