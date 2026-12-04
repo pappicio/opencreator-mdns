@@ -1,6 +1,6 @@
 # OpenCreator mDNS
 
-OpenCreator plugin that gives the Creator 5 and the external SBC (Raspberry Pi / Radxa / Orange Pi used for tunneled mode) stable mDNS names, so they find each other without hard-coded IPs, and keeps the IP addresses stored in their config files up to date.
+OpenCreator plugin that gives the Creator 5 and the external SBC (Raspberry Pi / Radxa / Orange Pi used for tunneled mode) stable mDNS names. Both devices store peer hostnames in their configuration, not numeric IP addresses.
 
 | Device | Hostname |
 |---|---|
@@ -15,17 +15,17 @@ Hostnames are case-insensitive; the configured ones are lowercase.
 
 - Installs and checks the Entware Avahi/D-Bus packages.
 - Runs a supervisor (`bin/mdns_service.py`) that keeps D-Bus and Avahi alive and announces `opencreatorsoc.local`.
-- Every 60 seconds resolves `opencreatorsbc.local` and keeps `remote_host` in `/usr/data/opencreator/api-server.json` equal to the SBC IP.
+- Every 60 seconds checks that `opencreatorsbc.local` resolves and keeps `remote_host` in `/usr/data/opencreator/api-server.json` set to that hostname (never its numeric IP).
 - During install, optionally installs the mDNS part on the SBC over SSH (see below).
 
 **On the SBC** (installed from the Creator, or by running `raspberry-mdns/sbc-mdns-install.sh` with sudo)
 
 - Sets the hostname to `opencreatorsbc` and enables mDNS in `systemd-resolved` on the physical LAN interface (service `sbc-mdns`, plus a NetworkManager dispatcher that re-applies it when the network comes up).
 - Creates `~/printer_data/config/` if missing, and `config.json` in it (`{"creator_ip": "..."}`) if missing.
-- Installs a timer (`sbc-creator-ip.timer`, boot + every 60 s) that resolves `opencreatorsoc.local` and keeps `creator_ip` in that `config.json` up to date. When the IP changes it restarts `klipper-mode-monitor`, because the monitor reads `config.json` only at startup.
+- Installs a timer (`sbc-creator-ip.timer`, boot + every 60 s) that checks `opencreatorsoc.local` and keeps `creator_ip` set to that hostname. If an old value (for example a numeric IP) must be replaced, it updates the config and restarts `klipper-mode-monitor` once to reload it. Later IP changes do not modify the config or restart the monitor.
 - Restarts `systemd-resolved` at the end of the install so the hostname is announced again even after a reinstall.
 
-Both sync jobs only touch their own key (`remote_host` / `creator_ip`), keep any other keys, and write only when the SBC/Creator actually answers and the value changed. A missing or unreachable peer never overwrites a good value.
+Both sync jobs only touch their own key (`remote_host` / `creator_ip`), preserve other keys, and store the peer's mDNS hostname only when it resolves and the configured value differs. Numeric IP addresses are not persisted. An unavailable peer never overwrites a good value.
 
 ## Installation
 
@@ -49,9 +49,9 @@ The questions use `/dev/tty`, because `oc-plugin` runs the script without a term
 
 ### SBC install over SSH
 
-A single SSH connection is used: the SBC installer is sent inside the command (base64), copied to `~/printer_data/config/sbc-mdns-enabler/sbc-mdns-install.sh` and run with `sudo`, with the Creator IP as argument. You type the SSH password, then the sudo password if asked. Nothing is stored. Afterwards the installer waits for `opencreatorsbc.local` to appear and prints both devices' IPs.
+A single SSH connection is used: the SBC installer is sent inside the command (base64), copied to `~/printer_data/config/sbc-mdns-enabler/sbc-mdns-install.sh` and run with `sudo`. The SSH address is used only for this initial connection; no Creator IP is passed to or stored by the SBC installer. You type the SSH password, then the sudo password if asked. Nothing is stored. Afterwards the installer waits for `opencreatorsbc.local` to appear and prints both devices' IPs.
 
-To do it by hand: copy `raspberry-mdns/sbc-mdns-install.sh` to the SBC and run `sudo sh sbc-mdns-install.sh [CREATOR_IP]`.
+To do it by hand: copy `raspberry-mdns/sbc-mdns-install.sh` to the SBC and run `sudo sh sbc-mdns-install.sh`.
 
 ### Integrity-check limitation
 
@@ -80,8 +80,8 @@ No scripts or services are added to `/etc/init.d`.
 
 | Where | File | By |
 |---|---|---|
-| Creator | `/usr/data/opencreator/api-server.json` (`remote_host`; created with `sync_firmware_res: true` if missing) | supervisor, installer |
-| SBC | `~/printer_data/config/config.json` (`creator_ip`) | SBC installer, timer |
+| Creator | `/usr/data/opencreator/api-server.json` (`remote_host: opencreatorsbc.local`; created with `sync_firmware_res: true` if missing) | supervisor, installer |
+| SBC | `~/printer_data/config/config.json` (`creator_ip: opencreatorsoc.local`) | SBC installer, timer |
 | SBC | `/usr/local/sbin/sbc-mdns-apply.py`, `/usr/local/sbin/sbc-creator-ip-sync.py` | SBC installer |
 | SBC | `sbc-mdns.service`, `sbc-creator-ip.service`, `sbc-creator-ip.timer`, `/etc/NetworkManager/dispatcher.d/90-sbc-mdns`, `/etc/systemd/resolved.conf.d/90-sbc-mdns.conf` | SBC installer |
 | SBC | backups of the replaced files in `/var/backups/sbc-mdns/<date>/` | SBC installer |

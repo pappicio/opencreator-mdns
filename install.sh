@@ -180,7 +180,7 @@ echo "The service starts automatically through the OpenCreator plugin manager."
 
 RASPBERRY_SCRIPT="$SCRIPT_DIR/raspberry-mdns/sbc-mdns-install.sh"
 
-# Whatever happens below, if the SBC is visible write its IP into api-server.json.
+# On exit, sync the SBC mDNS hostname into api-server.json if it is reachable.
 trap '"$PYTHON" "$SCRIPT_DIR/bin/mdns_service.py" --sync || true' EXIT
 RASPBERRY_HOSTNAME="opencreatorsbc.local"
 CREATOR_HOSTNAME="opencreatorsoc.local"
@@ -306,9 +306,7 @@ fi
 # Ship the installer inside the ssh command itself (base64): a single SSH
 # connection, so the password is asked once (plus sudo's own prompt).
 B64="$("$PYTHON" -c 'import base64,sys;print(base64.b64encode(open(sys.argv[1],"rb").read()).decode())' "$RASPBERRY_SCRIPT")"
-CREATOR_IP="$(ip -4 -o addr show scope global 2>/dev/null | awk 'NR == 1 {print $4}' | cut -d/ -f1)"
-echo "$CREATOR_IP" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || CREATOR_IP=""
-REMOTE_CMD='D="$HOME/printer_data/config/sbc-mdns-enabler"; mkdir -p "$D" && echo '"$B64"' | base64 -d > "$D/sbc-mdns-install.sh" && echo "Installer copied to $D" && sudo /bin/sh "$D/sbc-mdns-install.sh" '"$CREATOR_IP"
+REMOTE_CMD='D="$HOME/printer_data/config/sbc-mdns-enabler"; mkdir -p "$D" && echo '"$B64"' | base64 -d > "$D/sbc-mdns-install.sh" && echo "Installer copied to $D" && sudo /bin/sh "$D/sbc-mdns-install.sh"'
 
 echo "Connecting to $SSH_USER@$SSH_HOST:$SSH_PORT (password is not stored)"
 tty_say ""

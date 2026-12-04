@@ -111,7 +111,8 @@ def ensure_services():
     if not process_running("dbus-daemon"):
         raise RuntimeError("D-Bus process did not appear")
 
-    if not avahi_running():
+    avahi_was_running = avahi_running()
+    if not avahi_was_running:
         log("Avahi is not running; starting daemon")
         result = run([AVAHI, "-D", "-f", AVAHI_CONFIG], timeout=15)
         if result.returncode != 0:
@@ -120,7 +121,8 @@ def ensure_services():
 
     for unused in range(10):
         if avahi_running():
-            log("mDNS is operational: opencreatorsoc.local")
+            if not avahi_was_running:
+                log("mDNS recovered and is operational: opencreatorsoc.local")
             return
         time.sleep(1)
 

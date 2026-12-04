@@ -200,7 +200,7 @@ EOF
 
 chmod 755 "$DISPATCHER"
 
-log "Creating Creator IP sync (config.json)..."
+log "Creating Creator hostname sync (config.json)..."
 
 TARGET_USER="${SUDO_USER:-pi}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
