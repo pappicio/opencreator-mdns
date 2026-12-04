@@ -89,81 +89,222 @@ log "Creating physical LAN interface detector..."
 
 cat > "$HELPER" <<'PYTHON'
 #!/usr/bin/python3
+import fcntl
 import ipaddress
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
+import time
+import threading
 
-def run(args):
-    return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
+HOSTNAME = "opencreatorsbc.local"
+CHECK_INTERVAL = 60
+RETRY_INTERVAL = 10
+RETRY_DURATION = 180
+RESTART_DELAY = 3
+LOCK_FILE = "/run/sbc-mdns-supervisor.lock"
 
-try:
-    links = json.loads(run(["ip", "-j", "link", "show"]))
-    addresses = json.loads(run(["ip", "-j", "addr", "show"]))
-except Exception as exc:
-    print("[ERROR] Cannot inspect network interfaces:", exc)
-    sys.exit(1)
+running = True
+stop_event = threading.Event()
 
-addr_by_name = {item["ifname"]: item for item in addresses}
 
-print("[INFO] Scanning physical LAN interfaces")
-found = 0
+def log(message):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), message, flush=True)
 
-for link in links:
-    name = link.get("ifname", "")
-    flags = link.get("flags", [])
-    kind = (link.get("linkinfo") or {}).get("info_kind")
 
-    if name == "lo" or "UP" not in flags:
-        continue
+def run(args, timeout=8):
+    return subprocess.run(
+        args, text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, timeout=timeout
+    )
 
-    if kind:
-        continue
 
-    sys_path = "/sys/class/net/" + name
-    device = os.path.exists(sys_path + "/device")
-    wireless = os.path.exists(sys_path + "/wireless")
+def stop_handler(signum, frame):
+    global running
+    running = False
+    stop_event.set()
 
-    if not (device or wireless):
-        continue
 
-    if link.get("link_type") != "ether":
-        continue
+def get_interfaces():
+    links = json.loads(run(["ip", "-j", "link", "show"]).stdout)
+    addresses = json.loads(run(["ip", "-j", "addr", "show"]).stdout)
+    addr_by_name = {item["ifname"]: item for item in addresses}
 
-    entry = addr_by_name.get(name, {})
-    global_addresses = []
+    interfaces = []
+    local_ips = set()
 
-    for info in entry.get("addr_info", []):
-        if info.get("scope") != "global":
+    for link in links:
+        name = link.get("ifname", "")
+        flags = link.get("flags", [])
+        kind = (link.get("linkinfo") or {}).get("info_kind")
+
+        if name == "lo" or "UP" not in flags or kind:
             continue
 
-        try:
-            interface = ipaddress.ip_interface(
-                info["local"] + "/" + str(info["prefixlen"])
-            )
-            global_addresses.append(interface)
-        except (ValueError, KeyError):
+        sys_path = "/sys/class/net/" + name
+        device = os.path.exists(sys_path + "/device")
+        wireless = os.path.exists(sys_path + "/wireless")
+
+        if not (device or wireless) or link.get("link_type") != "ether":
             continue
 
-    if not global_addresses:
-        continue
+        global_addresses = []
 
-    print("[INFO] LAN interface:", name)
+        for info in addr_by_name.get(name, {}).get("addr_info", []):
+            if info.get("scope") != "global" or info.get("family") != "inet":
+                continue
+            try:
+                address = ipaddress.ip_interface(
+                    info["local"] + "/" + str(info["prefixlen"])
+                )
+                global_addresses.append(address)
+                local_ips.add(str(address.ip))
+            except (ValueError, KeyError):
+                continue
 
-    for interface in global_addresses:
-        print("       Address:", interface)
-        print("       Subnet: ", interface.network)
+        if global_addresses:
+            interfaces.append((name, global_addresses))
 
+    return interfaces, local_ips
+
+
+def apply_mdns():
+    interfaces, local_ips = get_interfaces()
+
+    if not interfaces:
+        log("[WARN] No active physical LAN interface with a global IPv4 address")
+        return local_ips
+
+    for name, addresses in interfaces:
+        for address in addresses:
+            log(f"[INFO] LAN interface {name}: {address}")
+
+        result = run(["resolvectl", "mdns", name, "yes"])
+        if result.returncode == 0:
+            log(f"[OK] mDNS enabled on {name}")
+        else:
+            log(f"[ERROR] Cannot enable mDNS on {name}: {result.stdout.strip()}")
+
+    return local_ips
+
+
+def hostname_is_correct(local_ips):
+    if not local_ips:
+        return False
+
+    run(["resolvectl", "flush-caches"])
+
+    result = run([
+        "resolvectl", "query", "--protocol=mdns", "-4", HOSTNAME
+    ])
+
+    if result.returncode != 0:
+        log(f"[WARN] mDNS query failed: {result.stdout.strip()}")
+        return False
+
+    resolved_ips = set(re.findall(
+        r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])",
+        result.stdout
+    ))
+
+    log(f"[INFO] {HOSTNAME} resolved to: {sorted(resolved_ips)}")
+
+    if resolved_ips & local_ips:
+        log("[OK] Hostname resolves to this SBC")
+        return True
+
+    log(f"[WARN] Hostname does not resolve to this SBC (local IPs: {sorted(local_ips)})")
+    return False
+
+
+def check_once():
+    local_ips = apply_mdns()
+    return hostname_is_correct(local_ips)
+
+
+def recover():
+    deadline = time.monotonic() + RETRY_DURATION
+    attempt = 0
+
+    log("[WARN] Starting mDNS recovery sequence (maximum 180 seconds)")
+
+    while running and time.monotonic() < deadline:
+        attempt += 1
+        log(f"[INFO] Recovery attempt {attempt}")
+
+        if check_once():
+            log("[OK] mDNS recovered")
+            return True
+
+        if not running or time.monotonic() >= deadline:
+            break
+
+        log("[WARN] Restarting systemd-resolved")
+        result = run(
+            ["systemctl", "restart", "systemd-resolved.service"],
+            timeout=20
+        )
+
+        if result.returncode != 0:
+            log(f"[ERROR] Restart failed: {result.stdout.strip()}")
+
+        remaining = deadline - time.monotonic()
+        if stop_event.wait(min(RESTART_DELAY, max(0, remaining))):
+            return False
+
+        if not running or time.monotonic() >= deadline:
+            break
+
+        if check_once():
+            log("[OK] mDNS recovered")
+            return True
+
+        remaining = deadline - time.monotonic()
+        if remaining > 0 and stop_event.wait(min(RETRY_INTERVAL, remaining)):
+            return False
+
+    log("[ERROR] mDNS recovery failed: 180-second deadline reached")
+    return False
+
+
+def main():
+    signal.signal(signal.SIGTERM, stop_handler)
+    signal.signal(signal.SIGINT, stop_handler)
+
+    os.makedirs("/run/lock", exist_ok=True)
+
+    lock = open(LOCK_FILE, "w")
     try:
-        run(["resolvectl", "mdns", name, "yes"])
-        print("[OK] mDNS enabled:", name)
-        found += 1
-    except Exception as exc:
-        print("[ERROR] Cannot enable mDNS on", name, exc)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("[INFO] Another supervisor instance is already running")
+        return 0
 
-if not found:
-    print("[WARN] No active physical LAN interface with a global IP found")
+    if "--once" in sys.argv:
+        return 0 if check_once() else 1
+
+    log("[INFO] OpenCreator SBC mDNS supervisor started")
+
+    while running:
+        if not check_once():
+            recover()
+
+        if running:
+            stop_event.wait(CHECK_INTERVAL)
+
+    log("[INFO] mDNS supervisor stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        log(f"[ERROR] Supervisor exception: {exc}")
+        sys.exit(1)
 PYTHON
 
 chmod 755 "$HELPER"
@@ -172,14 +313,15 @@ log "Creating systemd service..."
 
 cat > "$SERVICE" <<'EOF'
 [Unit]
-Description=OpenCreator SBC Physical LAN mDNS Configuration
-After=NetworkManager.service systemd-resolved.service network-online.target
+Description=OpenCreator SBC mDNS Supervisor
+After=systemd-resolved.service network-online.target
 Wants=network-online.target
 
 [Service]
-Type=oneshot
+Type=simple
 ExecStart=/usr/local/sbin/sbc-mdns-apply.py
-RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
@@ -192,7 +334,7 @@ cat > "$DISPATCHER" <<'EOF'
 case "${2:-}" in
     up|dhcp4-change|dhcp6-change)
         sleep 2
-        /usr/local/sbin/sbc-mdns-apply.py
+        /bin/systemctl try-restart sbc-mdns.service
         ;;
 esac
 exit 0
@@ -200,13 +342,14 @@ EOF
 
 chmod 755 "$DISPATCHER"
 
-log "Creating Creator hostname sync (config.json)..."
+log "Creating Creator IP sync (mode monitor config.json)..."
 
 TARGET_USER="${SUDO_USER:-pi}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 [ -n "$TARGET_HOME" ] || TARGET_HOME="/home/$TARGET_USER"
-MONITOR_CONFIG="$TARGET_HOME/printer_data/config/config.json"
+MONITOR_CONFIG="$TARGET_HOME/printer_data/config/klipper_mode_monitor/config.json"
 MONITOR_DIR="$(dirname "$MONITOR_CONFIG")"
+CREATOR_IP_ARG="${1:-}"
 
 # Create the folder (owned by the normal user, not root) if it does not exist.
 if [ ! -d "$MONITOR_DIR" ]; then
@@ -215,19 +358,29 @@ if [ ! -d "$MONITOR_DIR" ]; then
         fail "Cannot create $MONITOR_DIR"
 fi
 
-# Create config.json if missing: it holds the Creator mDNS name.
+# Create config.json if missing, using the Creator IP passed by the Creator
+# installer ($1) or, failing that, resolved through mDNS.
 if [ ! -f "$MONITOR_CONFIG" ]; then
-    printf '{\n    "creator_ip": "opencreatorsoc.local"\n}\n' > "$MONITOR_CONFIG"
-    chown "$TARGET_USER": "$MONITOR_CONFIG"
-    log "Created $MONITOR_CONFIG"
+    CREATOR_IP_INIT="$CREATOR_IP_ARG"
+    if ! echo "$CREATOR_IP_INIT" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+        CREATOR_IP_INIT="$(resolvectl query -4 --legend=no opencreatorsoc.local 2>/dev/null |
+            grep -Eo '[0-9]{1,3}(\.[0-9]{1,3}){3}' | head -n 1 || true)"
+    fi
+    if [ -n "$CREATOR_IP_INIT" ]; then
+        printf '{\n    "creator_ip": "%s"\n}\n' "$CREATOR_IP_INIT" > "$MONITOR_CONFIG"
+        chown "$TARGET_USER": "$MONITOR_CONFIG"
+        log "Created $MONITOR_CONFIG (creator_ip $CREATOR_IP_INIT)"
+    else
+        log "WARNING: Creator IP unknown: config.json not created (the sync timer will not create it)"
+    fi
 fi
 
 cat > /usr/local/sbin/sbc-creator-ip-sync.py <<'PYSYNC'
 #!/usr/bin/python3
-"""Write the Creator 5 mDNS name into the config.json (once it resolves).
+"""Write the Creator 5 IPv4 (found via mDNS) into the mode monitor config.json.
 
 Only touches creator_ip, only when it changed; then restarts the monitor
-(it reads config.json at startup).
+(it reads config.json once, at startup).
 """
 import json
 import os
@@ -257,7 +410,8 @@ def resolve():
 if not os.path.isfile(config):
     sys.exit(0)
 
-if not resolve():
+ip = resolve()
+if not ip:
     print("Creator not reachable via mDNS, nothing changed")
     sys.exit(0)
 
@@ -267,7 +421,10 @@ with open(config) as stream:
 if data.get("creator_ip") == NAME:
     sys.exit(0)
 
-data["creator_ip"] = NAME
+if data.get("creator_ip") == ip:
+    sys.exit(0)
+
+data["creator_ip"] = ip
 st = os.stat(config)
 tmp = config + ".tmp"
 with open(tmp, "w") as stream:
@@ -276,7 +433,7 @@ with open(tmp, "w") as stream:
 os.chown(tmp, st.st_uid, st.st_gid)
 os.chmod(tmp, st.st_mode & 0o777)
 os.replace(tmp, config)
-print("creator_ip set to " + NAME)
+print("creator_ip set to " + ip)
 
 if subprocess.call(["systemctl", "is-active", "--quiet", SERVICE]) == 0:
     subprocess.call(["systemctl", "restart", SERVICE])
@@ -319,7 +476,7 @@ systemctl enable --now sbc-creator-ip.timer
 log "Re-announcing hostname over mDNS..."
 systemctl restart systemd-resolved.service
 sleep 3
-/usr/local/sbin/sbc-mdns-apply.py || true
+systemctl restart sbc-mdns.service
 sleep 2
 
 log "Verifying installation..."
