@@ -305,24 +305,48 @@ if [ "$HAVE_TTY" != 1 ]; then
     exit 0
 fi
 
-tty_ask "Is a Raspberry/Radxa/Orange/Linux available for tunneled mode? [y/N]: " "n"
+# An SBC that already answers on mDNS is used as is (no questions about it).
+# Otherwise its IP is the only way to reach it the first time.
+RASPBERRY_IP=""
+if [ -x "$AVAHI_RESOLVER" ]; then
+    echo "Looking for $RASPBERRY_HOSTNAME (up to 5s)..."
+    _try=0
+    while [ "$_try" -lt 1 ] && [ -z "$RASPBERRY_IP" ]; do
+        if command -v timeout >/dev/null 2>&1; then
+            RASPBERRY_IP="$(timeout 5 "$AVAHI_RESOLVER" -4 "$RASPBERRY_HOSTNAME" 2>/dev/null |
+                awk 'NR == 1 {print $2}')"
+        else
+            RASPBERRY_IP="$("$AVAHI_RESOLVER" -4 "$RASPBERRY_HOSTNAME" 2>/dev/null |
+                awk 'NR == 1 {print $2}')"
+        fi
+        _try=$((_try + 1))
+    done
+fi
 
-case "$ANSWER" in
-    y|Y|yes|YES|Yes) ;;
-    *)
-        echo "Raspberry association skipped."
-        show_creator_result
+if [ -n "$RASPBERRY_IP" ]; then
+    echo "[OK] SBC detected: $RASPBERRY_HOSTNAME ($RASPBERRY_IP)"
+    SSH_HOST="$RASPBERRY_IP"
+else
+    echo "No SBC answering as $RASPBERRY_HOSTNAME."
+    tty_ask "Is a Raspberry/Radxa/Orange/Linux available for tunneled mode? [y/N]: " "n"
+
+    case "$ANSWER" in
+        y|Y|yes|YES|Yes) ;;
+        *)
+            echo "Raspberry association skipped."
+            show_creator_result
+            exit 0
+            ;;
+    esac
+
+    tty_ask "Raspberry IP address: " ""
+    SSH_HOST="$ANSWER"
+
+    if [ -z "$SSH_HOST" ]; then
+        echo "ERROR: IP address is required."
+        show_manual_instructions
         exit 0
-        ;;
-esac
-
-tty_ask "Raspberry IP address: " ""
-SSH_HOST="$ANSWER"
-
-if [ -z "$SSH_HOST" ]; then
-    echo "ERROR: IP address is required."
-    show_manual_instructions
-    exit 0
+    fi
 fi
 
 tty_ask "SSH port [22]: " "22"

@@ -38,7 +38,7 @@ The installer:
 1. Checks the eight Avahi/D-Bus packages (`avahi-dbus-daemon`, `avahi-utils`, `dbus`, `libavahi-client`, `libavahi-dbus-support`, `libdaemon`, `libdbus`, `libexpat`), their dependencies and every file listed by `opkg files`; installs or reinstalls what is missing.
 2. Verifies critical executables and libraries.
 3. Starts Avahi once (`mdns_service.py --once`) to check that it works.
-4. Looks for `opencreatorsbc.local` (3 attempts, up to ~12 s).
+4. Looks for `opencreatorsbc.local` (one attempt, up to 5 s).
 5. **Always asks** about the Raspberry:
    - not detected: "Is a Raspberry/Radxa available for tunneled mode? [y/N]"
    - already detected: "Raspberry already present. Install/refresh it again over SSH? [y/N]"
