@@ -14,7 +14,7 @@ Hostnames are case-insensitive; the configured ones are lowercase.
 **On the Creator 5**
 
 - Installs and checks the Entware Avahi/D-Bus packages.
-- Runs a supervisor (`bin/mdns_service.py`) that keeps D-Bus and Avahi alive and announces `opencreatorsoc.local`.
+- Runs a supervisor (compiled C binary `bin/opencreator-mdns`, source in `src/mdns_service.c`; no Python resident in RAM) that keeps D-Bus and Avahi alive and announces `opencreatorsoc.local`.
 - Every 60 seconds checks that `opencreatorsbc.local` resolves and keeps `remote_host` in `/usr/data/opencreator/api-server.json` set to that hostname (never its numeric IP).
 - During install, optionally installs the mDNS part on the SBC over SSH (see below).
 
@@ -27,6 +27,16 @@ Hostnames are case-insensitive; the configured ones are lowercase.
 
 Both sync jobs only touch their own key (`remote_host` / `creator_ip`), preserve other keys, and store the peer's mDNS hostname only when it resolves and the configured value differs. Numeric IP addresses are not persisted. An unavailable peer never overwrites a good value.
 
+## Build (Creator 5 side)
+
+The SoC part is C (`src/mdns_service.c`, libc only). Build it on the Ubuntu VM with the Ingenic xburst2 toolchain:
+
+```
+make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-     # static, stripped, MIPS32r2 / nan2008
+```
+
+This produces `bin/opencreator-mdns`. Copy the plugin folder (with the binary) to the printer; `install.sh` refuses to run if the binary is missing. `scp` strips the executable bit; the loader and the installer restore it.
+
 ## Installation
 
 ```
@@ -37,13 +47,13 @@ The installer:
 
 1. Checks the eight Avahi/D-Bus packages (`avahi-dbus-daemon`, `avahi-utils`, `dbus`, `libavahi-client`, `libavahi-dbus-support`, `libdaemon`, `libdbus`, `libexpat`), their dependencies and every file listed by `opkg files`; installs or reinstalls what is missing.
 2. Verifies critical executables and libraries.
-3. Starts Avahi once (`mdns_service.py --once`) to check that it works.
+3. Starts Avahi once (`opencreator-mdns --once`) to check that it works.
 4. Looks for `opencreatorsbc.local` (one attempt, up to 5 s).
 5. **Always asks** about the Raspberry:
    - not detected: "Is a Raspberry/Radxa available for tunneled mode? [y/N]"
    - already detected: "Raspberry already present. Install/refresh it again over SSH? [y/N]"
    - `n` skips everything; `y` asks IP, SSH port (default 22) and user (default `pi`) and installs on the SBC.
-6. Runs one `api-server.json` sync (`mdns_service.py --sync`).
+6. Runs one `api-server.json` sync (`opencreator-mdns --sync`).
 
 The questions use `/dev/tty`, because `oc-plugin` runs the script without a terminal on stdin/stdout. Without any terminal the installer asks nothing and just prints the result / manual instructions.
 
@@ -59,7 +69,7 @@ This Entware `opkg` build has no installed-file checksum command. The installer 
 
 ## Runtime
 
-The plugin manager starts `bin/mdns-service.sh`, which runs `mdns_service.py` in the foreground. The supervisor:
+The plugin manager starts `bin/mdns-service.sh` (a tiny loader), which `exec`s `bin/opencreator-mdns` in the foreground. The supervisor:
 
 - starts D-Bus (creating its runtime dirs and machine-id if needed) and Avahi when they are not running;
 - checks health every 60 s and recovers;
@@ -70,8 +80,8 @@ The plugin manager starts `bin/mdns-service.sh`, which runs `mdns_service.py` in
 Manual commands:
 
 ```
-python3 bin/mdns_service.py --once   # start/verify Avahi once and exit
-python3 bin/mdns_service.py --sync   # update api-server.json once and exit
+bin/opencreator-mdns --once   # start/verify Avahi once and exit
+bin/opencreator-mdns --sync   # update api-server.json once and exit
 ```
 
 No scripts or services are added to `/etc/init.d`.

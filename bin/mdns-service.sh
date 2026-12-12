@@ -1,12 +1,15 @@
 #!/bin/sh
+# Loader: runs the compiled supervisor (src/mdns_service.c -> bin/opencreator-mdns).
 PATH="/opt/bin:/opt/sbin:$PATH"; export PATH
 BASE="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-PYTHON="/usr/data/python-hf/bin/python3"
-[ -x "$PYTHON" ] || PYTHON="/usr/prog/Python-3.8.2/bin/python3"
+BIN="$BASE/bin/opencreator-mdns"
 
-if [ ! -x "$PYTHON" ]; then
-    echo "ERROR: Python interpreter not found." >&2
+# scp/unzip may drop the executable bit
+[ -f "$BIN" ] && [ ! -x "$BIN" ] && chmod 755 "$BIN" 2>/dev/null
+
+if [ ! -x "$BIN" ]; then
+    echo "ERROR: $BIN not found. Build it first (make) and copy it into bin/." >&2
     exit 1
 fi
 
-exec "$PYTHON" "$BASE/bin/mdns_service.py"
+exec "$BIN" "$@"

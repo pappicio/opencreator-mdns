@@ -5,14 +5,7 @@ set -eu
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 OPKG="${OPKG:-/opt/bin/opkg}"
 
-PYTHON="/usr/data/python-hf/bin/python3"
-[ -x "$PYTHON" ] || PYTHON="/usr/prog/Python-3.8.2/bin/python3"
-[ -x "$PYTHON" ] || PYTHON="$(command -v python3 || true)"
-[ -n "$PYTHON" ] || {
-    echo "ERROR: Python interpreter not found."
-    exit 1
-}
-
+BIN="$SCRIPT_DIR/bin/opencreator-mdns"
 PATH="/opt/bin:/opt/sbin:$PATH"
 export PATH
 
@@ -49,64 +42,34 @@ package_files_ok() {
 }
 
 dependencies_missing() {
-    "$PYTHON" - "$OPKG" "$1" <<'PYDEPS'
-import re
-import subprocess
-import sys
-
-opkg, package = sys.argv[1:3]
-
-try:
-    installed_output = subprocess.check_output(
-        [opkg, "list-installed"],
-        stderr=subprocess.DEVNULL,
-        text=True
-    )
-
-    installed = {
-        line.split()[0]
-        for line in installed_output.splitlines()
-        if line.split()
+    _status="$("$OPKG" status "$1" 2>/dev/null)" || _status=""
+    [ -n "$_status" ] || {
+        echo "CHECK_ERROR:opkg status failed for $1"
+        return 0
     }
-
-    status = subprocess.check_output(
-        [opkg, "status", package],
-        stderr=subprocess.DEVNULL,
-        text=True
-    )
-
-    depends = ""
-
-    for line in status.splitlines():
-        if line.startswith("Depends:"):
-            depends = line.split(":", 1)[1].strip()
-            break
-
-    missing = []
-
-    for group in depends.split(","):
-        alternatives = []
-
-        for alternative in group.split("|"):
-            match = re.match(
-                r"\s*([A-Za-z0-9+_.-]+)",
-                alternative
-            )
-
-            if match:
-                alternatives.append(match.group(1))
-
-        if alternatives and not any(
-            name in installed for name in alternatives
-        ):
-            missing.append("|".join(alternatives))
-
-    print("\n".join(missing))
-
-except Exception as exc:
-    print("CHECK_ERROR:" + str(exc))
-    sys.exit(2)
-PYDEPS
+    printf '%s\n' "$_status" | OPKG="$OPKG" awk '
+        BEGIN {
+            cmd = ENVIRON["OPKG"] " list-installed 2>/dev/null"
+            while ((cmd | getline l) > 0) { split(l, p, " "); have[p[1]] = 1 }
+            close(cmd)
+        }
+        /^Depends:/ {
+            sub(/^Depends:[ \t]*/, "")
+            ng = split($0, g, ",")
+            for (i = 1; i <= ng; i++) {
+                na = split(g[i], alt, "|"); ok = 0; names = ""
+                for (j = 1; j <= na; j++) {
+                    t = alt[j]; sub(/^[ \t]+/, "", t)
+                    if (match(t, /^[A-Za-z0-9+_.-]+/)) {
+                        nm = substr(t, RSTART, RLENGTH)
+                        names = names (names == "" ? "" : "|") nm
+                        if (nm in have) ok = 1
+                    }
+                }
+                if (names != "" && !ok) print names
+            }
+            exit
+        }'
 }
 
 MISSING=""
@@ -200,8 +163,15 @@ fi
 
 chmod 755 "$SCRIPT_DIR/bin/mdns-service.sh"
 
+if [ ! -f "$BIN" ]; then
+    echo "ERROR: compiled supervisor not found: $BIN"
+    echo "Build it with 'make' (see README) and copy it into bin/ before installing."
+    exit 1
+fi
+chmod 755 "$BIN"
+
 echo "Starting Avahi once to verify it works..."
-"$PYTHON" "$SCRIPT_DIR/bin/mdns_service.py" --once ||
+"$BIN" --once ||
     echo "WARNING: Avahi did not start now; see /tmp/opencreator-mdns.log"
 
 echo "OpenCreator mDNS installation checks completed."
@@ -218,7 +188,7 @@ CREATOR_HOSTNAME="opencreatorsoc.local"
 AVAHI_RESOLVER="/opt/bin/avahi-resolve-host-name"
 
 # Sync SBC hostname into api-server.json on exit.
-trap '"$PYTHON" "$SCRIPT_DIR/bin/mdns_service.py" --sync || true' EXIT
+trap '"$BIN" --sync || true' EXIT
 
 # Detect interactive terminal.
 if ( : < /dev/tty ) 2>/dev/null; then
@@ -370,12 +340,15 @@ if ! command -v ssh >/dev/null 2>&1; then
 fi
 
 # Transfer installer through a single SSH connection.
-B64="$("$PYTHON" -c '
-import base64
-import sys
-with open(sys.argv[1], "rb") as f:
-    print(base64.b64encode(f.read()).decode())
-' "$RASPBERRY_SCRIPT")"
+if command -v base64 >/dev/null 2>&1; then
+    B64="$(base64 "$RASPBERRY_SCRIPT" | tr -d '\n')"
+elif command -v openssl >/dev/null 2>&1; then
+    B64="$(openssl base64 -A -in "$RASPBERRY_SCRIPT")"
+else
+    echo "ERROR: no base64 tool available."
+    show_manual_instructions
+    exit 0
+fi
 
 REMOTE_CMD='D="$HOME/printer_data/config/sbc-mdns-enabler"; mkdir -p "$D" && echo '"$B64"' | base64 -d > "$D/sbc-mdns-install.sh" && chmod 755 "$D/sbc-mdns-install.sh" && echo "Installer copied to $D" && sudo /bin/sh "$D/sbc-mdns-install.sh"'
 
