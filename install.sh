@@ -62,7 +62,7 @@ dependencies_missing() {
                     t = alt[j]; sub(/^[ \t]+/, "", t)
                     if (match(t, /^[A-Za-z0-9+_.-]+/)) {
                         nm = substr(t, RSTART, RLENGTH)
-                        names = names (names == "" ? "" : "|") nm
+                        names = (names == "" ? nm : names "|" nm)
                         if (nm in have) ok = 1
                     }
                 }
@@ -262,6 +262,7 @@ verify_sbc_mdns() {
 
 echo
 echo "===== RASPBERRY mDNS INSTALLATION ====="
+trap 'stty echo < /dev/tty 2>/dev/null || true; echo; show_manual_instructions; exit 0' INT
 
 if [ ! -f "$RASPBERRY_SCRIPT" ]; then
     echo "WARNING: Raspberry installer not found: $RASPBERRY_SCRIPT"
@@ -339,25 +340,19 @@ if ! command -v ssh >/dev/null 2>&1; then
     exit 0
 fi
 
-# Transfer installer through a single SSH connection.
-if command -v base64 >/dev/null 2>&1; then
-    B64="$(base64 "$RASPBERRY_SCRIPT" | tr -d '\n')"
-elif command -v openssl >/dev/null 2>&1; then
-    B64="$(openssl base64 -A -in "$RASPBERRY_SCRIPT")"
-else
-    echo "ERROR: no base64 tool available."
-    show_manual_instructions
-    exit 0
-fi
+# Copy the installer via stdin (dropbear can't take a huge command line).
+REMOTE_DIR='printer_data/config/sbc-mdns-enabler'
+COPY_CMD="mkdir -p $REMOTE_DIR && cat > $REMOTE_DIR/sbc-mdns-install.sh"
+REMOTE_CMD="sudo /bin/sh $REMOTE_DIR/sbc-mdns-install.sh"
 
-REMOTE_CMD='D="$HOME/printer_data/config/sbc-mdns-enabler"; mkdir -p "$D" && echo '"$B64"' | base64 -d > "$D/sbc-mdns-install.sh" && chmod 755 "$D/sbc-mdns-install.sh" && echo "Installer copied to $D" && sudo /bin/sh "$D/sbc-mdns-install.sh"'
 
 echo "Connecting to $SSH_USER@$SSH_HOST:$SSH_PORT (password is not stored)"
 
 tty_say ""
 tty_say ">>> SSH: enter the Raspberry password (then sudo password if asked)"
 
-if ssh -tt -p "$SSH_PORT" -l "$SSH_USER" "$SSH_HOST" "$REMOTE_CMD" < /dev/tty > /dev/tty 2>&1; then
+if ssh -p "$SSH_PORT" -l "$SSH_USER" "$SSH_HOST" "$COPY_CMD" < "$RASPBERRY_SCRIPT" &&
+   ssh -tt -p "$SSH_PORT" -l "$SSH_USER" "$SSH_HOST" "$REMOTE_CMD" < /dev/tty > /dev/tty 2>&1; then
     echo "[OK] Remote installation completed."
 
     echo
