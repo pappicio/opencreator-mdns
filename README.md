@@ -44,7 +44,7 @@ The installer:
 2. Verifies critical executables and libraries.
 3. Starts Avahi once (`opencreator-mdns --once`) to check that it works.
 4. Looks for `opencreatorsbc.local` (one attempt, up to 5 s).
-5. **Always asks** about the SBC ("Install/refresh ... over SSH? [y/N]"). On `y` it asks IP (default: the one found via mDNS), SSH port (default 22) and user (default `pi`), then over SSH:
+5. If `opencreatorsbc.local` already answers, the SBC part is skipped (it is already set up). Otherwise asks "Is a ... SBC available? [y/N]"; on `y` it asks IP, SSH port (default 22) and user (default `pi`), then over SSH:
    - installs the OC plugin manager for SBC (`oc-plugin`) if missing (git clone + its `install.sh`);
    - installs `oc-tunneled-mdns` with `oc-plugin install` (or re-applies it if already there).
    The bootstrap (`sbc-remote/sbc-bootstrap.sh`) is copied over stdin and run with a tty: you type the SSH password (twice) and the sudo password if asked. Nothing is stored.

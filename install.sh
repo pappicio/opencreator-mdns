@@ -11,6 +11,10 @@ export PATH
 AVAHI_CONFIG="$SCRIPT_DIR/config/avahi-daemon.conf"
 HOSTNAME="opencreatorsoc"
 
+# Creator 5 only (also in tunneled mode, where oc-plugin reports mode "sbc": no "modes" in the manifest)
+[ -d /usr/data/opencreator ] ||
+    { echo "ERROR: opencreator-mdns is for the Creator 5; on the SBC install oc-tunneled-mdns"; exit 1; }
+
 REQUIRED_PACKAGES="avahi-dbus-daemon avahi-utils dbus libavahi-client libavahi-dbus-support libdaemon libdbus libexpat"
 
 echo "OpenCreator mDNS: checking Entware and required packages..."
@@ -257,18 +261,18 @@ fi
 say "Looking for $SBC_HOSTNAME (up to 5s)..."
 SBC_IP="$(resolve_sbc 5)"
 if [ -n "$SBC_IP" ]; then
-    say "SBC found: $SBC_HOSTNAME ($SBC_IP)"
-    ask "Install/refresh oc-tunneled-mdns on the SBC over SSH? [y/N]: " "n"
-else
-    say "No SBC answering as $SBC_HOSTNAME."
-    ask "Is a Raspberry/Radxa/Orange/Linux SBC available for tunneled mode? [y/N]: " "n"
+    say "[OK] SBC already answering: $SBC_HOSTNAME ($SBC_IP), nothing to install there."
+    show_creator_result
+    exit 0
 fi
+say "No SBC answering as $SBC_HOSTNAME."
+ask "Is a Raspberry/Radxa/Orange/Linux SBC available for tunneled mode? [y/N]: " "n"
 case "$ANSWER" in
     y|Y|yes|YES|Yes) ;;
     *) say "SBC part skipped."; show_creator_result; exit 0 ;;
 esac
 
-ask "SBC IP address [${SBC_IP:-none}]: " "$SBC_IP"
+ask "SBC IP address: " ""
 SSH_HOST="$ANSWER"
 [ -n "$SSH_HOST" ] || { say "ERROR: IP address is required."; show_manual_instructions; exit 0; }
 ask "SSH port [22]: " "22"
