@@ -18,12 +18,7 @@ Hostnames are case-insensitive; the configured ones are lowercase.
 - Every 60 seconds checks that `opencreatorsbc.local` resolves and keeps `remote_host` in `/usr/data/opencreator/api-server.json` set to that hostname (never its numeric IP).
 - During install, optionally installs the mDNS part on the SBC over SSH (see below).
 
-**On the SBC** (installed from the Creator, or by running `raspberry-mdns/sbc-mdns-install.sh` with sudo)
-
-- Sets the hostname to `opencreatorsbc` and enables mDNS in `systemd-resolved` on the physical LAN interface (service `sbc-mdns`, plus a NetworkManager dispatcher that re-applies it when the network comes up).
-- Creates `~/printer_data/config/` if missing, and `config.json` in it (`{"creator_ip": "..."}`) if missing.
-- Installs a timer (`sbc-creator-ip.timer`, boot + every 60 s) that checks `opencreatorsoc.local` and keeps `creator_ip` set to that hostname. If an old value (for example a numeric IP) must be replaced, it updates the config and restarts `klipper-mode-monitor` once to reload it. Later IP changes do not modify the config or restart the monitor.
-- Restarts `systemd-resolved` at the end of the install so the hostname is announced again even after a reinstall.
+**On the SBC**: handled by the separate plugin [oc-tunneled-mdns](https://github.com/pappicio/oc-tunneled-mdns) (installed through the [OC plugin manager for SBC](https://github.com/pappicio/oc-plugin-manager-for-SBC-)). See its README.
 
 Both sync jobs only touch their own key (`remote_host` / `creator_ip`), preserve other keys, and store the peer's mDNS hostname only when it resolves and the configured value differs. Numeric IP addresses are not persisted. An unavailable peer never overwrites a good value.
 
@@ -49,23 +44,18 @@ The installer:
 2. Verifies critical executables and libraries.
 3. Starts Avahi once (`opencreator-mdns --once`) to check that it works.
 4. Looks for `opencreatorsbc.local` (one attempt, up to 5 s).
-5. **Always asks** about the Raspberry:
-   - not detected: "Is a Raspberry/Radxa available for tunneled mode? [y/N]"
-   - already detected: "Raspberry already present. Install/refresh it again over SSH? [y/N]"
-   - `n` skips everything; `y` asks IP, SSH port (default 22) and user (default `pi`) and installs on the SBC.
+5. **Always asks** about the SBC ("Install/refresh ... over SSH? [y/N]"). On `y` it asks IP (default: the one found via mDNS), SSH port (default 22) and user (default `pi`), then over SSH:
+   - installs the OC plugin manager for SBC (`oc-plugin`) if missing (git clone + its `install.sh`);
+   - installs `oc-tunneled-mdns` with `oc-plugin install` (or re-applies it if already there).
+   The bootstrap (`sbc-remote/sbc-bootstrap.sh`) is copied over stdin and run with a tty: you type the SSH password (twice) and the sudo password if asked. Nothing is stored.
 6. Runs one `api-server.json` sync (`opencreator-mdns --sync`).
 
-The questions use `/dev/tty`, because `oc-plugin` runs the script without a terminal on stdin/stdout. Without any terminal the installer asks nothing and just prints the result / manual instructions.
+Set `OC_MDNS_NO_PEER=1` to skip the SBC part (used automatically by `update.sh` and when this plugin is installed from the SBC).
+The questions use `/dev/tty`, because `oc-plugin` runs the script without a terminal on stdout. Without a terminal it asks nothing and prints the manual steps.
 
-### SBC install over SSH
+### Installing from the SBC instead
 
-A single SSH connection is used: the SBC installer is sent inside the command (base64), copied to `~/printer_data/config/sbc-mdns-enabler/sbc-mdns-install.sh` and run with `sudo`. The SSH address is used only for this initial connection; no Creator IP is passed to or stored by the SBC installer. You type the SSH password, then the sudo password if asked. Nothing is stored. Afterwards the installer waits for `opencreatorsbc.local` to appear and prints both devices' IPs.
-
-To do it by hand: copy `raspberry-mdns/sbc-mdns-install.sh` to the SBC and run `sudo sh sbc-mdns-install.sh`.
-
-### Integrity-check limitation
-
-This Entware `opkg` build has no installed-file checksum command. The installer verifies package registration, every file in `opkg files` and critical runtime files: it detects missing files, not altered ones.
+`oc-plugin install https://github.com/pappicio/oc-tunneled-mdns.git` on the SBC configures the SBC and then offers to install this plugin on the Creator over SSH (user default `opencreator`).
 
 ## Runtime
 
@@ -91,10 +81,6 @@ No scripts or services are added to `/etc/init.d`.
 | Where | File | By |
 |---|---|---|
 | Creator | `/usr/data/opencreator/api-server.json` (`remote_host: opencreatorsbc.local`; created with `sync_firmware_res: true` if missing) | supervisor, installer |
-| SBC | `~/printer_data/config/config.json` (`creator_ip: opencreatorsoc.local`) | SBC installer, timer |
-| SBC | `/usr/local/sbin/sbc-mdns-apply.py`, `/usr/local/sbin/sbc-creator-ip-sync.py` | SBC installer |
-| SBC | `sbc-mdns.service`, `sbc-creator-ip.service`, `sbc-creator-ip.timer`, `/etc/NetworkManager/dispatcher.d/90-sbc-mdns`, `/etc/systemd/resolved.conf.d/90-sbc-mdns.conf` | SBC installer |
-| SBC | backups of the replaced files in `/var/backups/sbc-mdns/<date>/` | SBC installer |
 
 ## Troubleshooting
 
