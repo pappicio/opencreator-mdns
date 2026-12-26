@@ -2,6 +2,9 @@
 
 OpenCreator plugin that gives the Creator 5 and the external SBC (Raspberry Pi / Radxa / Orange Pi used for tunneled mode) stable mDNS names. Both devices store peer hostnames in their configuration, not numeric IP addresses.
 
+> **Disclaimer:** use this plugin at your own risk. The author takes no responsibility for any damage to the printer,
+> to prints, to property or to people caused by using it.
+
 | Device | Hostname |
 |---|---|
 | Creator 5 | `opencreatorsoc.local` |
