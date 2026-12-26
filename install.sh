@@ -171,7 +171,6 @@ if [ ! -f "$BIN" ]; then
     echo "Build it with 'make' (see README) and copy it into bin/ before installing."
     exit 1
 fi
-chmod 755 "$BIN"
 
 echo "Starting Avahi once to verify it works..."
 "$BIN" --once ||
