@@ -182,137 +182,15 @@ echo "mDNS hostname: ${HOSTNAME}.local"
 echo "The service starts automatically through the OpenCreator plugin manager."
 
 
-# ------------------------------------------------------------------
-# SBC (Raspberry / Radxa / Orange Pi, tunneled mode) over SSH:
-# installs oc-plugin (OC plugin manager for SBC) if missing, then the
-# oc-tunneled-mdns plugin through it. Skipped with OC_MDNS_NO_PEER=1
-# (set when this install is started from the SBC, and by update.sh).
-# ------------------------------------------------------------------
-
-BOOTSTRAP="$SCRIPT_DIR/sbc-remote/sbc-bootstrap.sh"
-SBC_HOSTNAME="opencreatorsbc.local"
-CREATOR_HOSTNAME="opencreatorsoc.local"
-AVAHI_RESOLVER="/opt/bin/avahi-resolve-host-name"
-SBC_DEFAULT_USER="${OC_MDNS_SBC_USER:-pi}"
-
 # Sync SBC hostname into api-server.json on exit.
 trap '"$BIN" --sync || true' EXIT
 
-if ( : < /dev/tty ) 2>/dev/null; then HAVE_TTY=1; else HAVE_TTY=0; fi
-
-# oc-plugin captures stdout and prints it at the end: what the user must see now goes to the tty
-say() { if [ "$HAVE_TTY" = 1 ]; then printf '%s\n' "$*" > /dev/tty; fi; printf '%s\n' "$*"; }
-ask() {
-    printf '%s' "$1" > /dev/tty
-    ANSWER=""
-    read -r ANSWER < /dev/tty || ANSWER=""
-    [ -n "$ANSWER" ] || ANSWER="${2:-}"
-}
-
-resolve_sbc() {   # $1 = timeout seconds
-    [ -x "$AVAHI_RESOLVER" ] || return 0
-    if command -v timeout >/dev/null 2>&1; then
-        timeout "$1" "$AVAHI_RESOLVER" -4 "$SBC_HOSTNAME" 2>/dev/null | awk 'NR == 1 {print $2}'
-    else
-        "$AVAHI_RESOLVER" -4 "$SBC_HOSTNAME" 2>/dev/null | awk 'NR == 1 {print $2}'
-    fi
-}
-
-show_creator_result() {
-    echo
-    echo "===== CREATOR 5 ====="
-    echo "Hostname: $CREATOR_HOSTNAME"
-    echo "IP addresses:"
-    ip -4 -o addr show scope global 2>/dev/null | awk '{print "  " $2 ": " $4}'
-}
-
-show_manual_instructions() {
-    echo
-    echo "===== SBC INSTALLATION (manual) ====="
-    echo "On the SBC, as your normal user:"
-    echo "  1. OC plugin manager for SBC (if 'oc-plugin' is missing):"
-    echo "     git clone https://github.com/pappicio/oc-plugin-manager-for-SBC-.git ~/oc-plugin-manager-for-SBC"
-    echo "     sh ~/oc-plugin-manager-for-SBC/install.sh"
-    echo "  2. oc-plugin install https://github.com/pappicio/oc-tunneled-mdns.git"
-    show_creator_result
-}
-
-if [ "${OC_MDNS_NO_PEER:-}" = 1 ]; then
-    show_creator_result
-    exit 0
-fi
+# Other side (SoC / SBC), mDNS, API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
+sh "$SCRIPT_DIR/scripts/oc-peer.sh" soc "${1:-}" || true
 
 echo
-echo "===== SBC (tunneled mode) ====="
-trap 'stty echo < /dev/tty 2>/dev/null || true; echo; show_manual_instructions; exit 0' INT
-
-if [ ! -f "$BOOTSTRAP" ]; then
-    echo "WARNING: SBC bootstrap not found: $BOOTSTRAP"
-    show_manual_instructions
-    exit 0
-fi
-
-if [ "$HAVE_TTY" != 1 ]; then
-    echo "No interactive terminal available."
-    show_manual_instructions
-    exit 0
-fi
-
-say "Looking for $SBC_HOSTNAME (up to 5s)..."
-SBC_IP="$(resolve_sbc 5)"
-if [ -n "$SBC_IP" ]; then
-    say "[OK] SBC already answering: $SBC_HOSTNAME ($SBC_IP), nothing to install there."
-    show_creator_result
-    exit 0
-fi
-say "No SBC answering as $SBC_HOSTNAME."
-ask "Is a Raspberry/Radxa/Orange/Linux SBC available for tunneled mode? [y/N]: " "n"
-case "$ANSWER" in
-    y|Y|yes|YES|Yes) ;;
-    *) say "SBC part skipped."; show_creator_result; exit 0 ;;
-esac
-
-ask "SBC IP address: " ""
-SSH_HOST="$ANSWER"
-[ -n "$SSH_HOST" ] || { say "ERROR: IP address is required."; show_manual_instructions; exit 0; }
-ask "SSH port [22]: " "22"
-SSH_PORT="$ANSWER"
-ask "SSH username [$SBC_DEFAULT_USER]: " "$SBC_DEFAULT_USER"
-SSH_USER="$ANSWER"
-
-if ! echo "$SSH_PORT" | grep -Eq '^[0-9]+$' || [ "$SSH_PORT" -lt 1 ] || [ "$SSH_PORT" -gt 65535 ]; then
-    say "ERROR: invalid SSH port."; show_manual_instructions; exit 0
-fi
-command -v ssh >/dev/null 2>&1 || { say "ERROR: SSH client unavailable."; show_manual_instructions; exit 0; }
-
-# Creator address as seen from the SBC (used only if config.json must be created there)
-CREATOR_IP="$(ip -4 route get "$SSH_HOST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)"
-
-# Copy the bootstrap via stdin (dropbear can't take a huge command line), then run it with a tty
-REMOTE_DIR='.cache/opencreator-mdns'
-COPY_CMD="mkdir -p $REMOTE_DIR && cat > $REMOTE_DIR/sbc-bootstrap.sh"
-RUN_CMD="sh $REMOTE_DIR/sbc-bootstrap.sh $CREATOR_IP"
-
-say "Connecting to $SSH_USER@$SSH_HOST:$SSH_PORT (password is not stored)"
-say ">>> SSH: enter the SBC password (twice: copy + run), then sudo password if asked"
-
-if ssh -p "$SSH_PORT" -l "$SSH_USER" "$SSH_HOST" "$COPY_CMD" < "$BOOTSTRAP" &&
-   ssh -tt -p "$SSH_PORT" -l "$SSH_USER" "$SSH_HOST" "$RUN_CMD" < /dev/tty > /dev/tty 2>&1; then
-    say "[OK] SBC installation completed."
-    say "Waiting for $SBC_HOSTNAME..."
-    _n=0; SBC_IP=""
-    while [ "$_n" -lt 8 ] && [ -z "$SBC_IP" ]; do
-        SBC_IP="$(resolve_sbc 4)"; [ -n "$SBC_IP" ] || sleep 2; _n=$((_n + 1))
-    done
-    if [ -n "$SBC_IP" ]; then
-        say "[OK] SBC visible through mDNS: $SBC_HOSTNAME ($SBC_IP)"
-    else
-        say "WARNING: SBC not yet visible through mDNS. Retry later: avahi-resolve-host-name -4 $SBC_HOSTNAME"
-    fi
-    show_creator_result
-else
-    say "ERROR: SBC installation failed (SSH, sudo or oc-plugin error)."
-    show_manual_instructions
-fi
-
+echo "===== CREATOR 5 ====="
+echo "Hostname: ${HOSTNAME}.local"
+echo "IP addresses:"
+ip -4 -o addr show scope global 2>/dev/null | awk '{print "  " $2 ": " $4}'
 exit 0

@@ -16,7 +16,7 @@ Hostnames are case-insensitive; the configured ones are lowercase.
 - Installs and checks the Entware Avahi/D-Bus packages.
 - Runs a supervisor (compiled C binary `bin/opencreator-mdns`, source in `src/mdns_service.c`; no Python resident in RAM) that keeps D-Bus and Avahi alive and announces `opencreatorsoc.local`.
 - Every 60 seconds checks that `opencreatorsbc.local` resolves and keeps `remote_host` in `/usr/data/opencreator/api-server.json` set to that hostname (never its numeric IP).
-- During install, optionally installs the mDNS part on the SBC over SSH (see below).
+- During install and update, completes the other plugins it works with, here and on the SBC (see "What it installs or checks").
 
 **On the SBC**: handled by the separate plugin [oc-tunneled-mdns](https://github.com/pappicio/oc-tunneled-mdns) (installed through the [OC plugin manager for SBC](https://github.com/pappicio/oc-plugin-manager-for-SBC-)). See its README.
 
@@ -43,19 +43,11 @@ The installer:
 1. Checks the eight Avahi/D-Bus packages (`avahi-dbus-daemon`, `avahi-utils`, `dbus`, `libavahi-client`, `libavahi-dbus-support`, `libdaemon`, `libdbus`, `libexpat`), their dependencies and every file listed by `opkg files`; installs or reinstalls what is missing.
 2. Verifies critical executables and libraries.
 3. Starts Avahi once (`opencreator-mdns --once`) to check that it works.
-4. Looks for `opencreatorsbc.local` (one attempt, up to 5 s).
-5. If `opencreatorsbc.local` already answers, the SBC part is skipped (it is already set up). Otherwise asks "Is a ... SBC available? [y/N]"; on `y` it asks IP, SSH port (default 22) and user (default `pi`), then over SSH:
-   - installs the OC plugin manager for SBC (`oc-plugin`) if missing (git clone + its `install.sh`);
-   - installs `oc-tunneled-mdns` with `oc-plugin install` (or re-applies it if already there).
-   The bootstrap (`sbc-remote/sbc-bootstrap.sh`) is copied over stdin and run with a tty: you type the SSH password (twice) and the sudo password if asked. Nothing is stored.
-6. Runs one `api-server.json` sync (`opencreator-mdns --sync`).
+4. Runs `scripts/oc-peer.sh`: API Server here, and the plugins of the SBC over SSH, if missing (see "What it installs or checks").
+5. Runs one `api-server.json` sync (`opencreator-mdns --sync`).
 
-Set `OC_MDNS_NO_PEER=1` to skip the SBC part (used automatically by `update.sh` and when this plugin is installed from the SBC).
-The questions use `/dev/tty`, because `oc-plugin` runs the script without a terminal on stdout. Without a terminal it asks nothing and prints the manual steps.
-
-### Installing from the SBC instead
-
-`oc-plugin install https://github.com/pappicio/oc-tunneled-mdns.git` on the SBC configures the SBC and then offers to install this plugin on the Creator over SSH (user default `opencreator`).
+`OC_NO_PEER=1` skips step 4: it is set when this plugin is installed by another one, so installers never call each other in a loop.
+The questions use `/dev/tty`, because `oc-plugin` runs the script without a terminal on stdout. Without a terminal it asks nothing.
 
 ## Runtime
 
@@ -91,3 +83,28 @@ No scripts or services are added to `/etc/init.d`.
 ## Uninstallation
 
 Uninstalling the plugin intentionally leaves the Avahi/D-Bus packages, the Avahi configuration and everything installed on the SBC in place, because they may be shared by other software.
+
+## What it installs or checks
+
+The OpenCreator plugins work together, so installing or updating any of them checks that these are present on both
+machines, and installs the missing ones:
+
+| Machine | Plugin | What it is for |
+|---|---|---|
+| Creator 5 (SoC) | `opencreator-mdns` (this plugin) | the name `opencreatorsoc.local` |
+| Creator 5 (SoC) | [api-server](https://github.com/pappicio/api-server) | dashboard of the Creator, SoC / tunneled switch, sync with the SBC |
+| SBC | [oc-plugin manager for SBC](https://github.com/pappicio/oc-plugin-manager-for-SBC-) | `oc-plugin` on the SBC: installs and starts its plugins |
+| SBC | [oc-tunneled-mode-monitor](https://github.com/pappicio/oc-tunneled-mode-monitor) | dashboard of the SBC, SoC / tunneled switch, sync with the Creator |
+| SBC | [oc-tunneled-mdns](https://github.com/pappicio/oc-tunneled-mdns) | the name `opencreatorsbc.local` |
+
+For itself, this plugin also installs or checks:
+
+- Entware packages: `avahi-dbus-daemon`, `avahi-utils`, `dbus`, `libavahi-client`, `libavahi-dbus-support`, `libdaemon`, `libdbus`, `libexpat`
+
+- **At install** it asks if an SBC is connected. If yes, it asks IP address (suggested when `opencreatorsbc.local` answers), user `[pi]`,
+  SSH port `[22]` and password. Without an SBC, only the Creator side is installed.
+- What is already there is never touched. The password goes to `ssh` only and is not stored.
+- **An update** asks for the other machine only if something is missing there.
+- If the other machine is off or the password is wrong, this plugin is installed all the same.
+- During a print nothing of this is installed. To run the check later, from the plugin folder: `sh scripts/oc-peer.sh`
+- **Uninstalling** removes only this plugin, never the ones in the table.
