@@ -3,6 +3,10 @@
   "name": "OpenCreator mDNS",
   "version": "1.5.3",
   "description": "Installs, verifies and supervises Avahi mDNS on Creator 5.",
+  "requires": {
+    "models": ["Creator5", "Creator5Pro"],
+    "modes": ["soc", "sbc"]
+  },
   "author": "OpenCreator Community",
   "startup": [
     {
