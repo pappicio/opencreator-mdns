@@ -2,7 +2,7 @@
   "id": "opencreator-mdns",
   "name": "OpenCreator mDNS",
   "version": "1.5.4",
-  "description": "Installs, verifies and supervises Avahi mDNS on Creator 5.",
+  "description": "Installs, verifies and supervises Avahi mDNS on Creator 5. Provided as is, without any warranty: the author accepts no liability of any kind for any damage. Whoever installs or uses it does so at their own risk and under their own full responsibility.",
   "install_on": "printer",
   "requires": {
     "models": ["Creator5", "Creator5Pro"],
